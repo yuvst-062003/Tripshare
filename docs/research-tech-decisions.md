@@ -157,3 +157,46 @@ This is light because it's not a commercial product. The heavy legal machinery i
 - Expo MediaLibrary — https://docs.expo.dev/versions/latest/sdk/media-library/
 - Handling HEIC uploads from iPhones in 2026 — https://dev.to/heicnow/handling-heic-uploads-from-iphones-in-2026-what-breaks-and-how-to-fix-it-58a2
 - CompreFace (self-hosted face recognition) — https://github.com/exadel-inc/CompreFace
+
+---
+
+## ADDENDUM (2026-12-17): Live Photos & HEIC — can we match AirDrop? → recommendation changed to NATIVE
+
+**Why this matters:** the main reasons people AirDrop are (1) Live Photos and (2) true original quality. These are precisely what a web app cannot deliver, so the earlier "start with PWA" recommendation is **superseded** — build **native (Expo), iOS-first**.
+
+### How a Live Photo is actually stored
+A Live Photo is **two files linked by a UUID**, not one format:
+- a **HEIC still** — UUID lives in Apple "MakerApple" metadata (key 17 / tag 0x0011)
+- a **MOV video** — UUID lives in `com.apple.quicktime.content.identifier`
+
+Photos merges them into one playable Live Photo **only if the UUIDs match**. AirDrop copies both files + metadata intact (so it re-pairs); social apps re-encode and drop the video/UUID (so the motion dies). To transfer one faithfully you must carry **both files + the shared UUID**, then reconstruct the asset.
+
+### Why web (PWA) structurally can't do it
+- The browser file picker hands the page **only the still** (usually transcoded to JPEG). There is **no web API** to extract the paired MOV or the UUID from the user's library.
+- Apple's **LivePhotosKit JS** only *plays* a Live Photo already on a server — it cannot *capture* one from the phone.
+- The block is on **both ends**: web can't upload a Live Photo and can't save one back as playable (reconstruction needs native code).
+- Conclusion: **a PWA cannot replace AirDrop for Live Photos / true originals.**
+
+### How native does it (the pipeline)
+1. **Upload:** `expo-image-picker` / `expo-media-library` (+ `expo-live-photo`) read the **original HEIC still + MOV + UUID**, unaltered.
+2. **Store:** both files go to R2 **byte-for-byte** — true original quality preserved.
+3. **Face recognition:** Rekognition accepts only JPEG/PNG, so the server makes a **throwaway JPEG copy of the still** for detection; the stored original is never modified.
+4. **Download/save:** the app writes the shared UUID into both files and registers them as one asset via Apple's **`PHAssetCreationRequest`** with the **`.pairedVideo`** resource → lands in Photos as a real, playable Live Photo (same result as AirDrop).
+
+### Cost / complexity of going native
+- **Apple Developer account: $99/yr** (to distribute to the 5 friends via TestFlight).
+- **Engineering:** Live Photo reconstruction needs a small **custom native module**; the hard parts are solved by open-source tools (`makelive`, `livephotopairer`, `expo-live-photo`). A few extra days vs a PWA.
+- **Storage:** MOVs roughly **double** the data → ~60–100 GB for the trip → still ~**$1–1.5/month** on R2.
+- **Android:** uses a different "Motion Photo" format; do **iOS first**, React Native still covers Android stills later.
+- Face-rec cost (~$10–15 one-time) and free R2 egress are unchanged.
+
+### Revised recommendation
+**Native (Expo), iOS-first.** It's the only path that beats AirDrop on Live Photos + originals, which is the whole point. The PWA is cheaper/faster but cannot meet the core requirement, so it's a false economy.
+
+### Additional sources (Live Photo research)
+- Apple — Capturing and saving Live Photos (`PHAssetCreationRequest`, paired video) — https://developer.apple.com/documentation/avfoundation/capturing-and-saving-live-photos
+- Expo Live Photo SDK — https://docs.expo.dev/versions/latest/sdk/live-photo/
+- Apple LivePhotosKit JS (playback only) — https://developer.apple.com/documentation/livephotoskitjs
+- What iOS needs to treat a video as a Live Photo (UUID mechanism) — https://dev.to/ethan_brooks/what-ios-actually-needs-to-treat-a-video-as-a-live-photo-1ai3
+- makelive (pair HEIC + MOV into a Live Photo) — https://github.com/akvaithi/makelive
+- livephotopairer — https://github.com/dotfrankruan/livephotopairer
